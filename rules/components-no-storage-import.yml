@@ -1,0 +1,43 @@
+# docs/architecture.md, правило «Компоненты обращаются к конфигурации только через слой приложения». Модуль хранилища это src/app/storage. Ловятся import, export from, import() и require().
+id: components-no-storage-import-ts
+language: typescript
+severity: error
+message: компонент импортирует модуль хранилища, конфигурация идёт через слой приложения
+files:
+  - "**/src/components/**"
+ignores:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  kind: string
+  regex: '(^["'']|/)storage(/|\.[cm]?[jt]sx?["'']|["'']$)'
+  any:
+    - inside: { kind: import_statement }
+    - inside: { kind: export_statement }
+    - inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+          has: { field: function, regex: ^(import|require)$ }
+---
+# docs/architecture.md, правило «Компоненты обращаются к конфигурации только через слой приложения». Модуль хранилища это src/app/storage. Ловятся import, export from, import() и require().
+id: components-no-storage-import-tsx
+language: tsx
+severity: error
+message: компонент импортирует модуль хранилища, конфигурация идёт через слой приложения
+files:
+  - "**/src/components/**"
+ignores:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  kind: string
+  regex: '(^["'']|/)storage(/|\.[cm]?[jt]sx?["'']|["'']$)'
+  any:
+    - inside: { kind: import_statement }
+    - inside: { kind: export_statement }
+    - inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+          has: { field: function, regex: ^(import|require)$ }

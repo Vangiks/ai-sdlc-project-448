@@ -1,0 +1,49 @@
+# docs/architecture.md, правило «Компоненты обращаются к конфигурации только через слой приложения». Граница импортов: компоненты берут расчёт и типы только из src/app, исключения для import type нет.
+# Относительный путь ./domain внутри components это каталог компонентов, не расчёт.
+id: components-no-domain-import-ts
+language: typescript
+severity: error
+message: компонент импортирует расчёт напрямую, расчёт берётся из слоя приложения (src/app)
+files:
+  - "**/src/components/**"
+ignores:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  kind: string
+  regex: '(^["'']|/)domain(/|["'']$)'
+  any:
+    - inside: { kind: import_statement }
+    - inside: { kind: export_statement }
+    - inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+          has: { field: function, regex: ^(import|require)$ }
+  not:
+    regex: '^["'']\./'
+---
+# docs/architecture.md, правило «Компоненты обращаются к конфигурации только через слой приложения». Граница импортов: компоненты берут расчёт и типы только из src/app, исключения для import type нет.
+# Относительный путь ./domain внутри components это каталог компонентов, не расчёт.
+id: components-no-domain-import-tsx
+language: tsx
+severity: error
+message: компонент импортирует расчёт напрямую, расчёт берётся из слоя приложения (src/app)
+files:
+  - "**/src/components/**"
+ignores:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  kind: string
+  regex: '(^["'']|/)domain(/|["'']$)'
+  any:
+    - inside: { kind: import_statement }
+    - inside: { kind: export_statement }
+    - inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+          has: { field: function, regex: ^(import|require)$ }
+  not:
+    regex: '^["'']\./'

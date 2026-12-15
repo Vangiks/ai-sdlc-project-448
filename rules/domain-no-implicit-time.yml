@@ -1,0 +1,43 @@
+# docs/architecture.md, правило «Момент расчёта передаётся в расчёт явно». В модуле расчёта время приходит параметром.
+# Ловятся Date.now (вызов и ссылка), new Date() и new Date без скобок, в том числе через globalThis, window и self.
+id: domain-no-implicit-time-ts
+language: typescript
+severity: error
+message: расчёт читает часы сам, момент расчёта передаётся параметром at
+files:
+  - "**/src/domain/**"
+ignores:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  any:
+    - kind: member_expression
+      has: { field: property, regex: ^now$ }
+      all:
+        - has: { field: object, regex: '^((globalThis|window|self)\.)?Date$' }
+    - kind: new_expression
+      has: { field: constructor, regex: '^((globalThis|window|self)\.)?Date$' }
+      not:
+        has: { field: arguments, kind: arguments, regex: '^\(\s*[^\s)]' }
+---
+# docs/architecture.md, правило «Момент расчёта передаётся в расчёт явно». В модуле расчёта время приходит параметром.
+# Ловятся Date.now (вызов и ссылка), new Date() и new Date без скобок, в том числе через globalThis, window и self.
+id: domain-no-implicit-time-tsx
+language: tsx
+severity: error
+message: расчёт читает часы сам, момент расчёта передаётся параметром at
+files:
+  - "**/src/domain/**"
+ignores:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  any:
+    - kind: member_expression
+      has: { field: property, regex: ^now$ }
+      all:
+        - has: { field: object, regex: '^((globalThis|window|self)\.)?Date$' }
+    - kind: new_expression
+      has: { field: constructor, regex: '^((globalThis|window|self)\.)?Date$' }
+      not:
+        has: { field: arguments, kind: arguments, regex: '^\(\s*[^\s)]' }

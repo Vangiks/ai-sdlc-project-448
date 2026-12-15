@@ -1,0 +1,41 @@
+# docs/architecture.md, правило «Компоненты обращаются к конфигурации только через слой приложения». Компоненты не трогают localStorage: ни напрямую, ни через window и globalThis.
+id: components-no-localstorage-ts
+language: typescript
+severity: error
+message: компонент обращается к localStorage, конфигурация идёт через слой приложения
+files:
+  - "**/src/components/**"
+ignores:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  any:
+    - kind: identifier
+      regex: ^localStorage$
+    - kind: property_identifier
+      regex: ^localStorage$
+    # globalThis["localStorage"]
+    - kind: string
+      regex: '^["'']localStorage["'']$'
+      inside: { kind: subscript_expression }
+---
+# docs/architecture.md, правило «Компоненты обращаются к конфигурации только через слой приложения». Компоненты не трогают localStorage: ни напрямую, ни через window и globalThis.
+id: components-no-localstorage-tsx
+language: tsx
+severity: error
+message: компонент обращается к localStorage, конфигурация идёт через слой приложения
+files:
+  - "**/src/components/**"
+ignores:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  any:
+    - kind: identifier
+      regex: ^localStorage$
+    - kind: property_identifier
+      regex: ^localStorage$
+    # globalThis["localStorage"]
+    - kind: string
+      regex: '^["'']localStorage["'']$'
+      inside: { kind: subscript_expression }
