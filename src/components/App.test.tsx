@@ -1,7 +1,9 @@
 import { MantineProvider } from "@mantine/core";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { exportConfig } from "../app/config-file";
+import { seedConfig } from "../app/seed";
 import { App } from "./App";
 
 const renderApp = () =>
@@ -15,6 +17,12 @@ const pick = async (user: string, service: string) => {
   const events = userEvent.setup();
   await events.selectOptions(screen.getByTestId("user-select"), user);
   await events.selectOptions(screen.getByTestId("service-select"), service);
+};
+
+const importConfig = async (config: typeof seedConfig) => {
+  const file = new File([exportConfig(config)], "config.json", { type: "application/json" });
+  await userEvent.setup().upload(screen.getByTestId("import-input"), file);
+  await screen.findByTestId("import-status");
 };
 
 describe("фильтр сотрудников", () => {
@@ -96,6 +104,55 @@ describe("фильтр сотрудников", () => {
     expect(users).toHaveValue("");
     expect(Array.from(users.options, ({ text }) => text)).toContain("Анна Белова");
     expect(result).toHaveTextContent("Выберите сотрудника и сервис");
+  });
+
+  it("сбрасывает выбор сотрудника при потере членства после импорта", async () => {
+    renderApp();
+    const groups = screen.getByTestId("group-filter");
+    const users = screen.getByTestId("user-select");
+    const events = userEvent.setup();
+    await events.selectOptions(groups, "Бухгалтерия");
+    await pick("Анна Белова", "Учёт");
+
+    const config = structuredClone(seedConfig);
+    config.users[0].groupIds = [];
+    await importConfig(config);
+
+    expect(groups).toHaveValue("accounting");
+    expect(users).toHaveValue("");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Выберите сотрудника и сервис");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+
+    await events.selectOptions(groups, "Все группы");
+    expect(users).toHaveValue("");
+  });
+
+  it("показывает всех сотрудников после импорта без выбранной группы", async () => {
+    renderApp();
+    const groups = screen.getByTestId("group-filter");
+    const users = screen.getByTestId<HTMLSelectElement>("user-select");
+    await userEvent.setup().selectOptions(groups, "Бухгалтерия");
+    await pick("Анна Белова", "Учёт");
+
+    const config = structuredClone(seedConfig);
+    config.groups = config.groups.filter(({ id }) => id !== "accounting");
+    config.users[0].groupIds = [];
+    config.permissions = config.permissions.filter(({ id }) => id !== "p2");
+    await importConfig(config);
+
+    expect(groups).toHaveValue("");
+    expect(Array.from(users.options, ({ text }) => text)).toEqual([
+      "Не выбран",
+      "Анна Белова",
+      "Борис Каримов",
+      "Вера Лисицына",
+    ]);
+    expect(users).toHaveValue("anna");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+
+    await importConfig(seedConfig);
+    await within(groups).findByRole("option", { name: "Бухгалтерия" });
+    expect(groups).toHaveValue("");
   });
 });
 

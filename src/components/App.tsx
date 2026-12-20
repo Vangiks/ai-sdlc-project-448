@@ -20,14 +20,19 @@ export const App = () => {
   const [userId, setUserId] = useState("");
   const [serviceId, setServiceId] = useState("");
 
-  const selectGroup = (nextGroupId: string): void => {
-    setGroupId(nextGroupId);
-    if (userId && !usersForGroup(config.users, nextGroupId).some((user) => user.id === userId)) {
-      setUserId("");
-    }
-  };
+  const availableGroupId = config.groups.some((group) => group.id === groupId) ? groupId : "";
+  const availableUsers = usersForGroup(config.users, availableGroupId);
+  const selectedUserId =
+    groupId && userId && !availableUsers.some((user) => user.id === userId) ? "" : userId;
 
-  const result = userId && serviceId ? checkAccess(userId, serviceId) : null;
+  if (groupId !== availableGroupId) {
+    setGroupId(availableGroupId);
+  }
+  if (userId !== selectedUserId) {
+    setUserId(selectedUserId);
+  }
+
+  const result = selectedUserId && serviceId ? checkAccess(selectedUserId, serviceId) : null;
 
   return (
     <Container size="sm" py="xl">
@@ -36,8 +41,8 @@ export const App = () => {
         <NativeSelect
           label="Группа"
           data-testid="group-filter"
-          value={groupId}
-          onChange={(event) => selectGroup(event.currentTarget.value)}
+          value={availableGroupId}
+          onChange={(event) => setGroupId(event.currentTarget.value)}
           data={[
             { value: "", label: "Все группы" },
             ...config.groups.map((group) => ({ value: group.id, label: group.name })),
@@ -46,14 +51,11 @@ export const App = () => {
         <NativeSelect
           label="Сотрудник"
           data-testid="user-select"
-          value={userId}
+          value={selectedUserId}
           onChange={(event) => setUserId(event.currentTarget.value)}
           data={[
             { value: "", label: "Не выбран" },
-            ...usersForGroup(config.users, groupId).map((user) => ({
-              value: user.id,
-              label: user.name,
-            })),
+            ...availableUsers.map((user) => ({ value: user.id, label: user.name })),
           ]}
         />
         <NativeSelect
