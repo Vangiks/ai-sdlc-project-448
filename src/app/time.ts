@@ -54,7 +54,7 @@ export const readPermissionInterval = (startsAt: string, expiresAt: string): Int
   return { ok: true, interval: { startsAt: start.toISOString(), expiresAt: end.toISOString() } };
 };
 
-const formatPermissionBoundary = (utc: string): string => {
+export const formatPermissionBoundary = (utc: string): string => {
   const date = new Date(utc);
   const minute = formatLocalMinute(date);
   const seconds = date.getSeconds();

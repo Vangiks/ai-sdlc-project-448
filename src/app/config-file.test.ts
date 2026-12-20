@@ -15,6 +15,7 @@ describe("экспорт и импорт конфигурации", () => {
     const file = JSON.parse(exportConfig(seedConfig));
 
     expect(file.version).toBe(1);
+    expect(file.permissions[0]).not.toHaveProperty("revokedAt");
   });
 
   it("возвращает ту же конфигурацию после экспорта и импорта", () => {
@@ -38,8 +39,31 @@ describe("экспорт и импорт конфигурации", () => {
 
     const text = exportConfig(config);
     expect(JSON.parse(text).version).toBe(2);
+    expect(JSON.parse(text).permissions[0]).not.toHaveProperty("revokedAt");
     expect(parseConfigFile(text)).toEqual({ ok: true, config });
   });
+
+  it.each(["1890-03-01T08:06:31.000Z", "1890-03-01T12:06:32.000Z", "1890-03-01T17:06:33.000Z"])(
+    "переносит точный момент отзыва %s через файл версии 3",
+    (revokedAt) => {
+      const config = {
+        ...seedConfig,
+        permissions: [
+          {
+            ...seedConfig.permissions[0],
+            startsAt: "1890-03-01T08:06:32.000Z",
+            expiresAt: "1890-03-01T17:06:32.000Z",
+            revokedAt,
+          },
+          seedConfig.permissions[1],
+        ],
+      };
+
+      const text = exportConfig(config);
+      expect(JSON.parse(text)).toMatchObject({ version: 3, permissions: [{ revokedAt }, {}] });
+      expect(parseConfigFile(text)).toEqual({ ok: true, config });
+    },
+  );
 
   it("принимает корректные границы в файле версии 1", () => {
     const interval = {
@@ -68,6 +92,33 @@ describe("экспорт и импорт конфигурации", () => {
 });
 
 describe("проверка файла импорта", () => {
+  it.each([
+    ["постоянное разрешение", 3, false, "2026-03-06T09:00:00.000Z"],
+    ["версия 1", 1, true, "2026-03-06T09:00:00.000Z"],
+    ["версия 2", 2, true, "2026-03-06T09:00:00.000Z"],
+    ["null", 3, true, null],
+    ["пустая строка", 3, true, ""],
+    ["пропущенная зона", 3, true, "2026-03-06T09:00:00"],
+    ["миллисекунды", 3, true, "2026-03-06T09:00:00.001Z"],
+    ["невозможная дата", 3, true, "2026-02-29T09:00:00.000Z"],
+  ])(
+    "отвергает недопустимый отзыв (%s) с индексом разрешения",
+    (_, version, hasInterval, revokedAt) => {
+      const result = parseWith((file) => {
+        file.version = version;
+        file.permissions[1].revokedAt = revokedAt;
+        if (hasInterval) {
+          Object.assign(file.permissions[1], {
+            startsAt: "2026-03-02T09:00:00.000Z",
+            expiresAt: "2026-03-16T00:00:00.000Z",
+          });
+        }
+      });
+
+      expect(errorsOf(result)).toEqual([expect.stringMatching(/^permissions\[1\]: .*отзыв/i)]);
+    },
+  );
+
   it.each([
     ["только начало", "2026-03-01T09:00:00.000Z", undefined],
     ["только окончание", undefined, "2026-03-01T18:00:00.000Z"],

@@ -109,6 +109,84 @@ describe("calculateAccess", () => {
     ).toEqual({ granted, sources: granted ? [{ kind: "direct", permissionId: "p1" }] : [] });
   });
 
+  it("закрывает доступ с самой минуты досрочного отзыва", () => {
+    const revoked = {
+      ...config.permissions[0],
+      startsAt: "2026-03-02T09:00:00.000Z",
+      expiresAt: "2026-03-16T00:00:00.000Z",
+      revokedAt: "2026-03-06T09:00:00.000Z",
+    };
+    const onlyRevoked = { ...config, permissions: [revoked] };
+    const query = { userId: "boris", serviceId: "ledger" };
+
+    expect(
+      calculateAccess(onlyRevoked, { ...query, at: new Date("2026-03-06T08:59:00Z") }),
+    ).toEqual({ granted: true, sources: [{ kind: "direct", permissionId: "p1" }] });
+    for (const time of ["2026-03-06T09:00:00Z", "2026-03-06T09:01:00Z"]) {
+      expect(calculateAccess(onlyRevoked, { ...query, at: new Date(time) })).toEqual({
+        granted: false,
+        sources: [],
+      });
+    }
+  });
+
+  it.each([
+    ["2026-03-02T08:59:00.000Z", false],
+    ["2026-03-02T09:00:00.000Z", false],
+    ["2026-03-16T00:00:00.000Z", true],
+    ["2026-03-16T00:01:00.000Z", true],
+  ])("сохраняет границы исходного срока при отзыве %s", (revokedAt, inside) => {
+    const revoked = {
+      ...config.permissions[0],
+      startsAt: "2026-03-02T09:00:00.000Z",
+      expiresAt: "2026-03-16T00:00:00.000Z",
+      revokedAt,
+    };
+    const scope = { ...config, permissions: [revoked] };
+    const query = { userId: "boris", serviceId: "ledger" };
+
+    expect(calculateAccess(scope, { ...query, at: new Date("2026-03-02T09:00:00Z") }).granted).toBe(
+      inside,
+    );
+    expect(calculateAccess(scope, { ...query, at: new Date("2026-03-15T23:59:00Z") }).granted).toBe(
+      inside,
+    );
+    expect(calculateAccess(scope, { ...query, at: new Date("2026-03-16T00:00:00Z") })).toEqual({
+      granted: false,
+      sources: [],
+    });
+  });
+
+  it("убирает каждый отозванный источник отдельно из двух прямых и группового", () => {
+    const interval = {
+      startsAt: "2026-03-02T09:00:00.000Z",
+      expiresAt: "2026-03-16T00:00:00.000Z",
+    };
+    const scope: Config = {
+      ...config,
+      permissions: [
+        { ...config.permissions[2], ...interval, revokedAt: "2026-03-06T11:00:00.000Z" },
+        { ...config.permissions[3], ...interval, revokedAt: "2026-03-06T09:00:00.000Z" },
+        { ...config.permissions[3], ...interval, revokedAt: "2026-03-06T10:00:00.000Z", id: "p5" },
+      ],
+    };
+    const query = { userId: "anna", serviceId: "mail" };
+    const check = (time: string) => calculateAccess(scope, { ...query, at: new Date(time) });
+
+    expect(check("2026-03-06T09:00:00Z")).toEqual({
+      granted: true,
+      sources: [
+        { kind: "direct", permissionId: "p5" },
+        { kind: "group", permissionId: "p3", groupId: "support" },
+      ],
+    });
+    expect(check("2026-03-06T10:00:00Z")).toEqual({
+      granted: true,
+      sources: [{ kind: "group", permissionId: "p3", groupId: "support" }],
+    });
+    expect(check("2026-03-06T11:00:00Z")).toEqual({ granted: false, sources: [] });
+  });
+
   it("убирает каждый временный источник отдельно и сохраняет постоянный", () => {
     const interval = {
       startsAt: "2026-03-01T09:00:00.000Z",

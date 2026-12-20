@@ -13,7 +13,7 @@ export type AccessSource =
 
 export type AccessResult = { granted: boolean; sources: AccessSource[] };
 
-const isActive = ({ startsAt, expiresAt }: Permission, at: number): boolean => {
+const isActive = ({ startsAt, expiresAt, revokedAt }: Permission, at: number): boolean => {
   if (startsAt === undefined && expiresAt === undefined) {
     return true;
   }
@@ -21,7 +21,8 @@ const isActive = ({ startsAt, expiresAt }: Permission, at: number): boolean => {
     startsAt !== undefined &&
     expiresAt !== undefined &&
     Date.parse(startsAt) <= at &&
-    at < Date.parse(expiresAt)
+    at < Date.parse(expiresAt) &&
+    (revokedAt === undefined || at < Date.parse(revokedAt))
   );
 };
 

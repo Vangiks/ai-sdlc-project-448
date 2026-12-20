@@ -12,6 +12,7 @@ export type Permission = {
   id: string;
   subject: Subject;
   serviceId: string;
+  revokedAt?: string;
 } & Partial<PermissionInterval>;
 
 export type Config = {

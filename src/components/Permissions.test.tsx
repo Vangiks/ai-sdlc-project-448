@@ -38,7 +38,10 @@ const pickRecipientAndService = async (subject: string, service: string) => {
 };
 
 describe("редактирование разрешений", () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
 
   it("выдаёт временное разрешение и сохраняет первое вхождение повторившейся минуты", async () => {
     vi.stubEnv("TZ", "Europe/Berlin");
@@ -58,6 +61,109 @@ describe("редактирование разрешений", () => {
       startsAt: "2026-10-25T00:30:00.000Z",
       expiresAt: "2026-10-25T03:00:00.000Z",
     });
+  });
+
+  it("отзывает временное разрешение одним нажатием и сохраняет доступ до отзыва", async () => {
+    renderApp();
+    const events = await pickRecipientAndService("Анна Белова", "Репозиторий");
+    enterInterval("2026-03-02T09:00", "2026-03-16T00:00");
+    await events.click(screen.getByTestId("permission-add"));
+    await pickAccess("Анна Белова", "Репозиторий");
+
+    expect(screen.queryByTestId("permission-revoke-p1")).not.toBeInTheDocument();
+    const revokeTime = screen.getByTestId("permission-revoked-at");
+    expect(revokeTime).toHaveAttribute("type", "datetime-local");
+    fireEvent.change(revokeTime, { target: { value: "2026-03-06T09:00" } });
+    await events.click(screen.getByTestId("permission-revoke-p6"));
+
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Разрешение отозвано");
+    expect(screen.getByTestId("permission-item-p6")).toHaveTextContent("2026-03-06 09:00");
+    expect(screen.queryByTestId("permission-revoke-p6")).not.toBeInTheDocument();
+    expect(screen.getByTestId("permission-remove-p6")).toBeInTheDocument();
+
+    const time = screen.getByTestId("evaluation-time");
+    fireEvent.change(time, { target: { value: "2026-03-06T08:59" } });
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Прямое разрешение");
+
+    fireEvent.change(time, { target: { value: "2026-03-06T09:00" } });
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+
+    await events.click(screen.getByTestId("permission-add"));
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Это разрешение уже выдано");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("permission-item-p7")).not.toBeInTheDocument();
+  });
+
+  it("отзывает по второму вхождению минуты расчёта и восстанавливает его после перезагрузки", async () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    vi.setSystemTime(new Date("2026-10-25T01:30:45Z"));
+    const { unmount } = renderApp();
+    await upload(
+      exportConfig({
+        ...seedConfig,
+        permissions: [
+          {
+            ...seedConfig.permissions[4],
+            startsAt: "2026-10-25T00:00:00.000Z",
+            expiresAt: "2026-10-25T02:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    await screen.findByTestId("import-status");
+    expect(screen.getByTestId("evaluation-time")).toHaveValue("2026-10-25T02:30");
+    expect(screen.getByTestId("permission-revoked-at")).toHaveValue("");
+    await userEvent.setup().dblClick(screen.getByTestId("permission-revoke-p5"));
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Разрешение отозвано");
+    expect(screen.queryByTestId("permission-revoke-p5")).not.toBeInTheDocument();
+
+    unmount();
+    renderApp();
+    await pickAccess("Борис Каримов", "Почта");
+    expect(screen.getByTestId("permission-item-p5")).toHaveTextContent("02:30 (UTC+01:00)");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+
+    const time = screen.getByTestId("evaluation-time");
+    fireEvent.change(time, { target: { value: "" } });
+    fireEvent.change(time, { target: { value: "2026-10-25T02:30" } });
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Группа «Поддержка»");
+  });
+
+  it("сообщает об ошибке момента отзыва и позволяет указать его без времени расчёта", async () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    renderApp();
+    const events = await pickRecipientAndService("Анна Белова", "Репозиторий");
+    enterInterval("2026-03-28T09:00", "2026-03-31T00:00");
+    await events.click(screen.getByTestId("permission-add"));
+
+    const revoke = screen.getByTestId("permission-revoke-p6");
+    const field = screen.getByTestId<HTMLInputElement>("permission-revoked-at");
+    const time = screen.getByTestId("evaluation-time");
+    const before = screen.getByTestId("export-link").getAttribute("href");
+    fireEvent.change(time, { target: { value: "2026-03-30T09:00" } });
+    field.setCustomValidity("Дата введена не полностью");
+    await events.click(revoke);
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Заполните дату и время");
+    field.setCustomValidity("");
+
+    fireEvent.change(field, { target: { value: "2026-03-29T02:30" } });
+    await events.click(revoke);
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("местное время отзыва");
+
+    fireEvent.change(time, { target: { value: "" } });
+    fireEvent.change(field, { target: { value: "" } });
+    await events.click(revoke);
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Укажите момент проверки");
+    expect(screen.getByTestId("export-link")).toHaveAttribute("href", before);
+    expect(revoke).toBeInTheDocument();
+
+    fireEvent.change(field, { target: { value: "2026-03-30T09:00" } });
+    await events.click(revoke);
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Разрешение отозвано");
+    expect(revoke).not.toBeInTheDocument();
   });
 
   it.each([

@@ -1,12 +1,20 @@
 import { Button, Group, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
-import { useState } from "react";
-import { formatPermissionInterval, readPermissionInterval } from "../app";
-import type { Config, GrantResult, Permission, PermissionInterval, Subject } from "../app";
+import { useRef, useState } from "react";
+import { formatPermissionBoundary, formatPermissionInterval, readPermissionInterval } from "../app";
+import type {
+  Config,
+  GrantResult,
+  Permission,
+  PermissionInterval,
+  RevokeResult,
+  Subject,
+} from "../app";
 
 type Props = {
   config: Config;
   onGrant: (subject: Subject, serviceId: string, interval?: PermissionInterval) => GrantResult;
-  onRevoke: (permissionId: string) => void;
+  onRemove: (permissionId: string) => void;
+  onRevoke: (permissionId: string, localTime: string) => RevokeResult;
 };
 
 const subjectName = (subject: Subject, config: Config): string => {
@@ -29,16 +37,17 @@ const toSubject = (value: string): Subject | null => {
   return (type === "user" || type === "group") && id ? { type, id } : null;
 };
 
-export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
+export const PermissionsPanel = ({ config, onGrant, onRemove, onRevoke }: Props) => {
   const [subjectValue, setSubjectValue] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [startsAt, setStartsAt] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
   const [message, setMessage] = useState<{ text: string; error?: boolean }>();
+  const revokeTime = useRef<HTMLInputElement>(null);
 
   const subject = toSubject(subjectValue);
   const input = readPermissionInterval(startsAt, expiresAt);
-  const feedback = input.ok ? message : { text: input.error, error: true };
+  const feedback = message ?? (input.ok ? undefined : { text: input.error, error: true });
 
   const grant = () => {
     if (!subject || !serviceId || !input.ok) {
@@ -52,27 +61,69 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
     });
   };
 
+  const revoke = (id: string) => {
+    const field = revokeTime.current;
+    if (!field?.validity.valid) {
+      setMessage({
+        text: "Заполните дату и время отзыва полностью или очистите поле",
+        error: true,
+      });
+      return;
+    }
+    const result = onRevoke(id, field.value);
+    setMessage(result.ok ? { text: "Разрешение отозвано" } : { text: result.error, error: true });
+  };
+
   return (
     <Paper withBorder p="md">
       <Stack gap="sm">
         <Title order={2} size="h3">
           Разрешения
         </Title>
+        <TextInput
+          ref={revokeTime}
+          label="Момент отзыва (местное время)"
+          description="Если поле пусто, используется момент проверки."
+          type="datetime-local"
+          step={60}
+          data-testid="permission-revoked-at"
+        />
         {config.permissions.map((permission) => (
           <Group
             key={permission.id}
             justify="space-between"
             data-testid={`permission-item-${permission.id}`}
           >
-            <Text>{describePermission(permission, config)}</Text>
-            <Button
-              variant="default"
-              size="xs"
-              data-testid={`permission-remove-${permission.id}`}
-              onClick={() => onRevoke(permission.id)}
-            >
-              Удалить
-            </Button>
+            <Stack gap={0}>
+              <Text>{describePermission(permission, config)}</Text>
+              {permission.revokedAt && (
+                <Text size="sm">Отозвано с {formatPermissionBoundary(permission.revokedAt)}</Text>
+              )}
+            </Stack>
+            <Group gap="xs">
+              {permission.startsAt &&
+                permission.expiresAt &&
+                permission.revokedAt === undefined && (
+                  <Button
+                    type="button"
+                    variant="light"
+                    size="xs"
+                    data-testid={`permission-revoke-${permission.id}`}
+                    onClick={() => revoke(permission.id)}
+                  >
+                    Отозвать
+                  </Button>
+                )}
+              <Button
+                type="button"
+                variant="default"
+                size="xs"
+                data-testid={`permission-remove-${permission.id}`}
+                onClick={() => onRemove(permission.id)}
+              >
+                Удалить
+              </Button>
+            </Group>
           </Group>
         ))}
         <form

@@ -2,19 +2,21 @@ import type { Config, Group, Permission, Service, User } from "../domain/model";
 
 // Формат файла конфигурации (JSON, одинаковый для экспорта, импорта и хранения в браузере):
 //   {
-//     "version": 1,                                   2 при наличии временных разрешений
+//     "version": 1,              2 при наличии срока, 3 при наличии отзыва
 //     "users": [{ "id", "name", "groupIds": [groupId] }],
 //     "groups": [{ "id", "name" }],
 //     "services": [{ "id", "name" }],
 //     "permissions": [{ "id", "subject": { "type": "user" | "group", "id" }, "serviceId" }]
 //   }
 // Временное разрешение также содержит startsAt и expiresAt в каноническом формате UTC.
+// Досрочный отзыв добавляет revokedAt в том же формате.
 // Идентификаторы внутри списка уникальны. Разрешения и участие в группах ссылаются на
 // существующие записи, иначе файл отвергается целиком. Неизвестные поля игнорируются: новые
-// поля добавляются как необязательные. Версия 2 защищает временные разрешения от загрузки
-// прежними версиями приложения, которые проигнорировали бы границы срока.
+// поля добавляются как необязательные. Версии 2 и 3 защищают границы срока и отзыва
+// от потери при загрузке в прежние версии приложения.
 
-export const CONFIG_VERSION = 2;
+const REVOCATION_VERSION = 3;
+export const CONFIG_VERSION = REVOCATION_VERSION;
 
 export type ParseResult = { ok: true; config: Config } | { ok: false; errors: string[] };
 
@@ -37,7 +39,8 @@ export const exportConfig = ({ users, groups, services, permissions }: Config): 
   const hasInterval = permissions.some(
     ({ startsAt, expiresAt }) => startsAt !== undefined || expiresAt !== undefined,
   );
-  const version = hasInterval ? CONFIG_VERSION : 1;
+  const hasRevocation = permissions.some(({ revokedAt }) => revokedAt !== undefined);
+  const version = hasRevocation ? REVOCATION_VERSION : hasInterval ? 2 : 1;
   return JSON.stringify({ version, users, groups, services, permissions }, null, 2);
 };
 
@@ -101,8 +104,13 @@ const readUser = (item: Json, where: string, errors: string[]): User => {
   };
 };
 
-const readPermission = (item: Json, where: string, errors: string[]): Permission | null => {
-  const { subject, startsAt, expiresAt } = item;
+const readPermission = (
+  item: Json,
+  where: string,
+  errors: string[],
+  version: number,
+): Permission | null => {
+  const { subject, startsAt, expiresAt, revokedAt } = item;
   if (!isObject(subject)) {
     errors.push(`${where}: поле subject должно быть объектом`);
     return null;
@@ -116,7 +124,15 @@ const readPermission = (item: Json, where: string, errors: string[]): Permission
     subject: { type: subject.type, id: readText(subject, "id", `${where}.subject`, errors) },
     serviceId: readText(item, "serviceId", where, errors),
   };
+  if (revokedAt !== undefined && version < REVOCATION_VERSION) {
+    errors.push(`${where}: момент отзыва требует версию формата ${REVOCATION_VERSION}`);
+    return null;
+  }
   if (startsAt === undefined && expiresAt === undefined) {
+    if (revokedAt !== undefined) {
+      errors.push(`${where}: момент отзыва допустим только у временного разрешения`);
+      return null;
+    }
     return permission;
   }
   if (!isUtcTime(startsAt) || !isUtcTime(expiresAt)) {
@@ -127,7 +143,15 @@ const readPermission = (item: Json, where: string, errors: string[]): Permission
     errors.push(`${where}: окончание срока должно быть позже начала`);
     return null;
   }
-  return { ...permission, startsAt, expiresAt };
+  const temporary = { ...permission, startsAt, expiresAt };
+  if (revokedAt === undefined) {
+    return temporary;
+  }
+  if (!isUtcTime(revokedAt)) {
+    errors.push(`${where}: момент отзыва должен быть датой в формате ISO 8601 UTC`);
+    return null;
+  }
+  return { ...temporary, revokedAt };
 };
 
 const checkReferences = (config: Config, source: Json, errors: string[]): void => {
@@ -187,7 +211,9 @@ export const parseConfigFile = (text: string): ParseResult => {
     users: readList(root, "users", errors, readUser),
     groups: readList(root, "groups", errors, readNamed),
     services: readList(root, "services", errors, readNamed),
-    permissions: readList(root, "permissions", errors, readPermission),
+    permissions: readList(root, "permissions", errors, (item, where, errors) =>
+      readPermission(item, where, errors, version),
+    ),
   };
   if (errors.length > 0) {
     return { ok: false, errors };
