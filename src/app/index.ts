@@ -7,7 +7,7 @@ import { addPermission, removePermission } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
 import { readEvaluationTime } from "./time";
 
-export type { AccessResult, AccessSource } from "../domain/access";
+export type { AccessResult, AccessSource, PermissionStatus } from "../domain/access";
 export type {
   Config,
   Group,

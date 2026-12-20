@@ -60,7 +60,7 @@ describe("calculateAccess", () => {
   it("не даёт доступ без разрешений", () => {
     const result = calculateAccess(config, { userId: "vera", serviceId: "ledger", at });
 
-    expect(result).toEqual({ granted: false, sources: [] });
+    expect(result).toEqual({ granted: false, sources: [], explanation: [] });
   });
 
   it("не берёт разрешения чужих групп и других сервисов", () => {
@@ -106,7 +106,7 @@ describe("calculateAccess", () => {
           at: new Date(time),
         },
       ),
-    ).toEqual({ granted, sources: granted ? [{ kind: "direct", permissionId: "p1" }] : [] });
+    ).toMatchObject({ granted, sources: granted ? [{ kind: "direct", permissionId: "p1" }] : [] });
   });
 
   it("закрывает доступ с самой минуты досрочного отзыва", () => {
@@ -121,9 +121,9 @@ describe("calculateAccess", () => {
 
     expect(
       calculateAccess(onlyRevoked, { ...query, at: new Date("2026-03-06T08:59:00Z") }),
-    ).toEqual({ granted: true, sources: [{ kind: "direct", permissionId: "p1" }] });
+    ).toMatchObject({ granted: true, sources: [{ kind: "direct", permissionId: "p1" }] });
     for (const time of ["2026-03-06T09:00:00Z", "2026-03-06T09:01:00Z"]) {
-      expect(calculateAccess(onlyRevoked, { ...query, at: new Date(time) })).toEqual({
+      expect(calculateAccess(onlyRevoked, { ...query, at: new Date(time) })).toMatchObject({
         granted: false,
         sources: [],
       });
@@ -151,7 +151,9 @@ describe("calculateAccess", () => {
     expect(calculateAccess(scope, { ...query, at: new Date("2026-03-15T23:59:00Z") }).granted).toBe(
       inside,
     );
-    expect(calculateAccess(scope, { ...query, at: new Date("2026-03-16T00:00:00Z") })).toEqual({
+    expect(
+      calculateAccess(scope, { ...query, at: new Date("2026-03-16T00:00:00Z") }),
+    ).toMatchObject({
       granted: false,
       sources: [],
     });
@@ -173,18 +175,18 @@ describe("calculateAccess", () => {
     const query = { userId: "anna", serviceId: "mail" };
     const check = (time: string) => calculateAccess(scope, { ...query, at: new Date(time) });
 
-    expect(check("2026-03-06T09:00:00Z")).toEqual({
+    expect(check("2026-03-06T09:00:00Z")).toMatchObject({
       granted: true,
       sources: [
         { kind: "direct", permissionId: "p5" },
         { kind: "group", permissionId: "p3", groupId: "support" },
       ],
     });
-    expect(check("2026-03-06T10:00:00Z")).toEqual({
+    expect(check("2026-03-06T10:00:00Z")).toMatchObject({
       granted: true,
       sources: [{ kind: "group", permissionId: "p3", groupId: "support" }],
     });
-    expect(check("2026-03-06T11:00:00Z")).toEqual({ granted: false, sources: [] });
+    expect(check("2026-03-06T11:00:00Z")).toMatchObject({ granted: false, sources: [] });
   });
 
   it("убирает каждый временный источник отдельно и сохраняет постоянный", () => {
@@ -212,10 +214,16 @@ describe("calculateAccess", () => {
     expect(calculateAccess(temporaryConfig, { ...query, at: end })).toEqual({
       granted: true,
       sources: [{ kind: "direct", permissionId: "p4" }],
+      explanation: [
+        { source: { kind: "direct", permissionId: "p4" }, status: "active" },
+        { source: { kind: "direct", permissionId: "p5" }, status: "expired" },
+        { source: { kind: "group", permissionId: "p3", groupId: "support" }, status: "expired" },
+      ],
     });
     expect(calculateAccess(temporaryConfig, { ...query, userId: "vera", at: inside })).toEqual({
       granted: false,
       sources: [],
+      explanation: [],
     });
   });
 });

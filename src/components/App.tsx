@@ -2,16 +2,28 @@ import { Container, List, NativeSelect, Paper, Stack, Text, TextInput, Title } f
 import { useState } from "react";
 import {
   currentEvaluationTime,
+  formatPermissionBoundary,
   formatPermissionInterval,
   readEvaluationTime,
   usersForGroup,
   useSimulator,
 } from "../app";
-import type { AccessSource, Config } from "../app";
+import type { AccessSource, Config, PermissionStatus } from "../app";
 import { ConfigTransfer } from "./ConfigTransfer";
 import { PermissionsPanel } from "./PermissionsPanel";
 
-const describeSource = (source: AccessSource, config: Config): string => {
+const statusLabels: Record<PermissionStatus, string> = {
+  active: "действует",
+  pending: "ещё не началось",
+  expired: "истекло",
+  revoked: "отозвано",
+};
+
+const describeSource = (
+  source: AccessSource,
+  config: Config,
+  status?: PermissionStatus,
+): string => {
   const permission = config.permissions.find(({ id }) => id === source.permissionId);
   const interval = permission ? formatPermissionInterval(permission) : "";
   let name = "Прямое разрешение";
@@ -19,7 +31,16 @@ const describeSource = (source: AccessSource, config: Config): string => {
     const group = config.groups.find((candidate) => candidate.id === source.groupId);
     name = `Группа «${group?.name ?? source.groupId}»`;
   }
-  return interval ? `${name} (${interval})` : name;
+  const description = interval ? `${name} (${interval})` : name;
+  if (!status) {
+    return description;
+  }
+  const statusDescription = `${description} — ${statusLabels[status]}`;
+  if (!permission?.revokedAt) {
+    return statusDescription;
+  }
+  const revokeLabel = status === "revoked" ? "" : "отзыв с ";
+  return `${statusDescription} (${revokeLabel}${formatPermissionBoundary(permission.revokedAt)})`;
 };
 
 export const App = () => {
@@ -39,8 +60,10 @@ export const App = () => {
 
   const availableGroupId = config.groups.some((group) => group.id === groupId) ? groupId : "";
   const availableUsers = usersForGroup(config.users, availableGroupId);
-  const selectedUserId =
-    groupId && userId && !availableUsers.some((user) => user.id === userId) ? "" : userId;
+  const selectedUserId = availableUsers.some((user) => user.id === userId) ? userId : "";
+  const selectedServiceId = config.services.some((service) => service.id === serviceId)
+    ? serviceId
+    : "";
 
   if (groupId !== availableGroupId) {
     setGroupId(availableGroupId);
@@ -48,15 +71,19 @@ export const App = () => {
   if (userId !== selectedUserId) {
     setUserId(selectedUserId);
   }
+  if (serviceId !== selectedServiceId) {
+    setServiceId(selectedServiceId);
+  }
 
+  const hasSelection = selectedUserId !== "" && selectedServiceId !== "";
   const result =
-    selectedUserId && serviceId && evaluationTime.at
-      ? checkAccess(selectedUserId, serviceId, evaluationTime.at)
+    hasSelection && evaluationTime.at
+      ? checkAccess(selectedUserId, selectedServiceId, evaluationTime.at)
       : null;
   let resultMessage = "Выберите сотрудника и сервис";
   if (result !== null) {
     resultMessage = result.granted ? "Доступ есть" : "Доступа нет";
-  } else if (selectedUserId && serviceId) {
+  } else if (hasSelection) {
     resultMessage = "Укажите момент проверки";
   }
 
@@ -87,7 +114,7 @@ export const App = () => {
         <NativeSelect
           label="Сервис"
           data-testid="service-select"
-          value={serviceId}
+          value={selectedServiceId}
           onChange={(event) => setServiceId(event.currentTarget.value)}
           data={[
             { value: "", label: "Не выбран" },
@@ -104,7 +131,7 @@ export const App = () => {
           error={!!evaluationTime.value && !evaluationTime.at && "Некорректное местное время"}
         />
         <Paper withBorder p="md">
-          <Text data-testid="access-result" fw={600}>
+          <Text id="access-result" data-testid="access-result" fw={600}>
             {resultMessage}
           </Text>
           {result?.granted && (
@@ -113,6 +140,36 @@ export const App = () => {
                 <List.Item key={source.permissionId}>{describeSource(source, config)}</List.Item>
               ))}
             </List>
+          )}
+          {hasSelection && (
+            <Stack
+              data-testid="access-explanation"
+              aria-describedby={result === null ? "access-result" : undefined}
+              mt={result ? "sm" : undefined}
+              gap="xs"
+            >
+              {result &&
+                (result.explanation.length === 0 ? (
+                  <Text size="sm">Разрешений для этой пары нет</Text>
+                ) : (
+                  <>
+                    <Title order={2} size="h5">
+                      Объяснение доступа
+                    </Title>
+                    <List size="sm">
+                      {result.explanation.map(({ source, status }) => (
+                        <List.Item
+                          key={source.permissionId}
+                          data-testid={`explanation-item-${source.permissionId}`}
+                          data-status={status}
+                        >
+                          {describeSource(source, config, status)}
+                        </List.Item>
+                      ))}
+                    </List>
+                  </>
+                ))}
+            </Stack>
           )}
         </Paper>
         <PermissionsPanel

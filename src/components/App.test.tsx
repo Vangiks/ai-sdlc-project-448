@@ -235,4 +235,174 @@ describe("экран расчёта доступа", () => {
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
     expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
   });
+
+  it("согласует объяснение и действующие источники на границах интервала и отзыва", async () => {
+    const utc = (time: string) => new Date(`2026-03-02T${time}`).toISOString();
+    renderApp();
+    await importConfig({
+      ...seedConfig,
+      permissions: [
+        { ...seedConfig.permissions[1], startsAt: utc("09:00"), expiresAt: utc("18:00") },
+        {
+          ...seedConfig.permissions[0],
+          startsAt: utc("10:00"),
+          expiresAt: utc("17:00"),
+          revokedAt: utc("12:00"),
+        },
+        ...seedConfig.permissions.slice(2),
+      ],
+    });
+    await pick("Анна Белова", "Учёт");
+    const time = screen.getByTestId("evaluation-time");
+    const explanation = within(screen.getByTestId("access-explanation"));
+    const direct = /Прямое разрешение/;
+    const group = /Группа «Бухгалтерия»/;
+    const labels: Record<string, string> = {
+      active: "действует",
+      pending: "ещё не началось",
+      expired: "истекло",
+      revoked: "отозвано (2026-03-02 12:00)",
+    };
+    const cases = [
+      { at: "08:59", statuses: ["pending", "pending"], sources: [] },
+      { at: "09:00", statuses: ["pending", "active"], sources: [group] },
+      { at: "10:00", statuses: ["active", "active"], sources: [direct, group] },
+      { at: "11:59", statuses: ["active", "active"], sources: [direct, group] },
+      { at: "12:00", statuses: ["revoked", "active"], sources: [group] },
+      { at: "17:00", statuses: ["expired", "active"], sources: [group] },
+      { at: "18:00", statuses: ["expired", "expired"], sources: [] },
+    ];
+
+    for (const { at, statuses, sources } of cases) {
+      fireEvent.change(time, { target: { value: `2026-03-02T${at}` } });
+      const rows = explanation.getAllByRole("listitem");
+      expect(rows.map((row) => row.getAttribute("data-testid"))).toEqual([
+        "explanation-item-p1",
+        "explanation-item-p2",
+      ]);
+      expect(rows.map((row) => row.getAttribute("data-status"))).toEqual(statuses);
+      expect(rows[0]).toHaveTextContent(direct);
+      expect(rows[1]).toHaveTextContent(group);
+      expect(rows[0]).toHaveTextContent(labels[statuses[0]]);
+      expect(rows[1]).toHaveTextContent(labels[statuses[1]]);
+      const list = screen.queryByTestId("access-sources");
+      const items = list ? within(list).getAllByRole("listitem") : [];
+      expect(items.map((item) => item.textContent)).toEqual(
+        sources.map((source) => expect.stringMatching(source)),
+      );
+      const active = rows.filter((row) => row.getAttribute("data-status") === "active");
+      expect(items).toHaveLength(active.length);
+      expect(screen.getByTestId("access-result")).toHaveTextContent(
+        active.length > 0 ? /^Доступ есть$/ : /^Доступа нет$/,
+      );
+    }
+  });
+
+  it("объясняет разрешения всех групп сотрудника и учитывает ранний отзыв", async () => {
+    const utc = (time: string) => new Date(`2026-03-02T${time}`).toISOString();
+    const interval = { startsAt: utc("09:00"), expiresAt: utc("18:00") };
+    renderApp();
+    await importConfig({
+      ...seedConfig,
+      users: [
+        { ...seedConfig.users[0], groupIds: ["accounting", "support"] },
+        ...seedConfig.users.slice(1),
+      ],
+      permissions: [
+        {
+          ...seedConfig.permissions[4],
+          ...interval,
+          serviceId: "ledger",
+          revokedAt: utc("08:30"),
+        },
+        { ...seedConfig.permissions[1], ...interval, revokedAt: utc("18:00") },
+      ],
+    });
+    await userEvent.setup().selectOptions(screen.getByTestId("group-filter"), "accounting");
+    await pick("Анна Белова", "Учёт");
+    const explanation = within(screen.getByTestId("access-explanation"));
+    const time = screen.getByTestId("evaluation-time");
+
+    for (const [at, support, accounting] of [
+      ["08:29", "pending", "pending"],
+      ["08:30", "revoked", "pending"],
+      ["09:00", "revoked", "active"],
+      ["18:00", "expired", "expired"],
+    ]) {
+      fireEvent.change(time, { target: { value: `2026-03-02T${at}` } });
+      const rows = explanation.getAllByRole("listitem");
+      expect(rows).toEqual([
+        explanation.getByTestId("explanation-item-p5"),
+        explanation.getByTestId("explanation-item-p2"),
+      ]);
+      expect(rows[0]).toHaveAttribute("data-status", support);
+      expect(rows[1]).toHaveAttribute("data-status", accounting);
+    }
+    expect(explanation.getByTestId("explanation-item-p5")).toHaveTextContent(
+      /Группа «Поддержка».*истекло.*отзыв с 2026-03-02 08:30/i,
+    );
+  });
+
+  it("объясняет пустую пару и сбрасывает выбор, когда импорт удаляет выбранную запись", async () => {
+    renderApp();
+    expect(screen.queryByTestId("access-explanation")).not.toBeInTheDocument();
+
+    const users = screen.getByTestId("user-select");
+    const services = screen.getByTestId("service-select");
+    const time = screen.getByTestId("evaluation-time");
+    const events = userEvent.setup();
+    await events.selectOptions(services, "ledger");
+    expect(screen.queryByTestId("access-explanation")).not.toBeInTheDocument();
+
+    await events.selectOptions(users, "vera");
+    const explanation = screen.getByTestId("access-explanation");
+    expect(explanation).toHaveTextContent("Разрешений для этой пары нет");
+    expect(within(explanation).queryAllByRole("listitem")).toHaveLength(0);
+
+    await events.selectOptions(users, "anna");
+    expect(within(explanation).getAllByRole("listitem")).toHaveLength(2);
+    fireEvent.change(time, { target: { value: "" } });
+    expect(screen.getAllByText("Укажите момент проверки")).toHaveLength(1);
+    expect(explanation).toHaveAccessibleDescription("Укажите момент проверки");
+    expect(within(explanation).queryAllByRole("listitem")).toHaveLength(0);
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+
+    await importConfig({
+      ...seedConfig,
+      services: seedConfig.services.filter(({ id }) => id !== "ledger"),
+      permissions: seedConfig.permissions.filter(({ serviceId }) => serviceId !== "ledger"),
+    });
+    expect(services).toHaveValue("");
+    expect(screen.queryByTestId("access-explanation")).not.toBeInTheDocument();
+
+    await events.selectOptions(services, "mail");
+    await importConfig({
+      ...seedConfig,
+      users: seedConfig.users.filter(({ id }) => id !== "anna"),
+      permissions: seedConfig.permissions.filter(({ id }) => id !== "p1"),
+    });
+    expect(users).toHaveValue("");
+    expect(screen.queryByTestId("access-explanation")).not.toBeInTheDocument();
+
+    await importConfig(seedConfig);
+    expect(users).toHaveValue("");
+    expect(services).toHaveValue("mail");
+  });
+
+  it("после импорта постоянных разрешений показывает их действующими на разные даты", async () => {
+    renderApp();
+    await importConfig(seedConfig);
+    await pick("Анна Белова", "Учёт");
+    const explanation = within(screen.getByTestId("access-explanation"));
+    const time = screen.getByTestId("evaluation-time");
+    for (const at of ["2020-01-01T00:00", "2040-01-01T00:00"]) {
+      fireEvent.change(time, { target: { value: at } });
+      for (const id of ["p1", "p2"]) {
+        const row = explanation.getByTestId(`explanation-item-${id}`);
+        expect(row).toHaveAttribute("data-status", "active");
+        expect(row).toHaveTextContent(/действует/i);
+      }
+      expect(within(screen.getByTestId("access-sources")).getAllByRole("listitem")).toHaveLength(2);
+    }
+  });
 });
