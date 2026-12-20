@@ -1,13 +1,27 @@
 import { useState } from "react";
 import { calculateAccess } from "../domain/access";
 import type { AccessResult } from "../domain/access";
-import type { Config, Subject, User } from "../domain/model";
+import type { Config, PermissionInterval, Subject, User } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
 import { addPermission, removePermission } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
 
 export type { AccessResult, AccessSource } from "../domain/access";
-export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
+export type {
+  Config,
+  Group,
+  Permission,
+  PermissionInterval,
+  Service,
+  Subject,
+  User,
+} from "../domain/model";
+export {
+  currentEvaluationTime,
+  formatPermissionInterval,
+  readEvaluationTime,
+  readPermissionInterval,
+} from "./time";
 
 export const usersForGroup = (users: readonly User[], groupId: string): readonly User[] =>
   groupId === "" ? users : users.filter((user) => user.groupIds.includes(groupId));
@@ -17,8 +31,12 @@ export type ImportResult = { ok: true } | { ok: false; errors: string[] };
 
 export type Simulator = {
   config: Config;
-  checkAccess: (userId: string, serviceId: string) => AccessResult;
-  grantPermission: (subject: Subject, serviceId: string) => GrantResult;
+  checkAccess: (userId: string, serviceId: string, at?: Date) => AccessResult;
+  grantPermission: (
+    subject: Subject,
+    serviceId: string,
+    interval?: PermissionInterval,
+  ) => GrantResult;
   revokePermission: (permissionId: string) => void;
   /** Текст файла экспорта для текущей конфигурации. */
   exportJson: () => string;
@@ -38,10 +56,10 @@ export const useSimulator = (): Simulator => {
 
   return {
     config,
-    checkAccess: (userId, serviceId) =>
-      calculateAccess(config, { userId, serviceId, at: new Date() }),
-    grantPermission: (subject, serviceId) => {
-      const next = addPermission(config, subject, serviceId);
+    checkAccess: (userId, serviceId, at = new Date()) =>
+      calculateAccess(config, { userId, serviceId, at }),
+    grantPermission: (subject, serviceId, interval) => {
+      const next = addPermission(config, subject, serviceId, interval);
       if (next === config) {
         return "exists";
       }

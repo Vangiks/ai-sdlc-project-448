@@ -1,16 +1,25 @@
-import { Container, List, NativeSelect, Paper, Stack, Text, Title } from "@mantine/core";
+import { Container, List, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
-import { usersForGroup, useSimulator } from "../app";
+import {
+  currentEvaluationTime,
+  formatPermissionInterval,
+  readEvaluationTime,
+  usersForGroup,
+  useSimulator,
+} from "../app";
 import type { AccessSource, Config } from "../app";
 import { ConfigTransfer } from "./ConfigTransfer";
 import { PermissionsPanel } from "./PermissionsPanel";
 
 const describeSource = (source: AccessSource, config: Config): string => {
-  if (source.kind === "direct") {
-    return "Прямое разрешение";
+  const permission = config.permissions.find(({ id }) => id === source.permissionId);
+  const interval = permission ? formatPermissionInterval(permission) : "";
+  let name = "Прямое разрешение";
+  if (source.kind === "group") {
+    const group = config.groups.find((candidate) => candidate.id === source.groupId);
+    name = `Группа «${group?.name ?? source.groupId}»`;
   }
-  const group = config.groups.find((candidate) => candidate.id === source.groupId);
-  return `Группа «${group?.name ?? source.groupId}»`;
+  return interval ? `${name} (${interval})` : name;
 };
 
 export const App = () => {
@@ -19,6 +28,7 @@ export const App = () => {
   const [groupId, setGroupId] = useState("");
   const [userId, setUserId] = useState("");
   const [serviceId, setServiceId] = useState("");
+  const [evaluationTime, setEvaluationTime] = useState(currentEvaluationTime);
 
   const availableGroupId = config.groups.some((group) => group.id === groupId) ? groupId : "";
   const availableUsers = usersForGroup(config.users, availableGroupId);
@@ -32,7 +42,16 @@ export const App = () => {
     setUserId(selectedUserId);
   }
 
-  const result = selectedUserId && serviceId ? checkAccess(selectedUserId, serviceId) : null;
+  const result =
+    selectedUserId && serviceId && evaluationTime.at
+      ? checkAccess(selectedUserId, serviceId, evaluationTime.at)
+      : null;
+  let resultMessage = "Выберите сотрудника и сервис";
+  if (result !== null) {
+    resultMessage = result.granted ? "Доступ есть" : "Доступа нет";
+  } else if (selectedUserId && serviceId) {
+    resultMessage = "Укажите момент проверки";
+  }
 
   return (
     <Container size="sm" py="xl">
@@ -68,13 +87,18 @@ export const App = () => {
             ...config.services.map((service) => ({ value: service.id, label: service.name })),
           ]}
         />
+        <TextInput
+          label="Момент проверки (местное время)"
+          type="datetime-local"
+          step={60}
+          data-testid="evaluation-time"
+          value={evaluationTime.value}
+          onChange={(event) => setEvaluationTime(readEvaluationTime(event.currentTarget.value))}
+          error={!!evaluationTime.value && !evaluationTime.at && "Некорректное местное время"}
+        />
         <Paper withBorder p="md">
           <Text data-testid="access-result" fw={600}>
-            {result === null
-              ? "Выберите сотрудника и сервис"
-              : result.granted
-                ? "Доступ есть"
-                : "Доступа нет"}
+            {resultMessage}
           </Text>
           {result?.granted && (
             <List data-testid="access-sources" mt="sm">

@@ -2,17 +2,19 @@ import type { Config, Group, Permission, Service, User } from "../domain/model";
 
 // Формат файла конфигурации (JSON, одинаковый для экспорта, импорта и хранения в браузере):
 //   {
-//     "version": 1,                                   целое число
+//     "version": 1,                                   2 при наличии временных разрешений
 //     "users": [{ "id", "name", "groupIds": [groupId] }],
 //     "groups": [{ "id", "name" }],
 //     "services": [{ "id", "name" }],
 //     "permissions": [{ "id", "subject": { "type": "user" | "group", "id" }, "serviceId" }]
 //   }
+// Временное разрешение также содержит startsAt и expiresAt в каноническом формате UTC.
 // Идентификаторы внутри списка уникальны. Разрешения и участие в группах ссылаются на
 // существующие записи, иначе файл отвергается целиком. Неизвестные поля игнорируются: новые
-// поля добавляются как необязательные, версия растёт только при несовместимой правке.
+// поля добавляются как необязательные. Версия 2 защищает временные разрешения от загрузки
+// прежними версиями приложения, которые проигнорировали бы границы срока.
 
-export const CONFIG_VERSION = 1;
+export const CONFIG_VERSION = 2;
 
 export type ParseResult = { ok: true; config: Config } | { ok: false; errors: string[] };
 
@@ -23,8 +25,21 @@ const isObject = (value: unknown): value is Json =>
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
-export const exportConfig = (config: Config): string =>
-  JSON.stringify({ version: CONFIG_VERSION, ...config }, null, 2);
+const isUtcTime = (value: unknown): value is string => {
+  if (typeof value !== "string" || !value.endsWith(".000Z")) {
+    return false;
+  }
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
+};
+
+export const exportConfig = ({ users, groups, services, permissions }: Config): string => {
+  const hasInterval = permissions.some(
+    ({ startsAt, expiresAt }) => startsAt !== undefined || expiresAt !== undefined,
+  );
+  const version = hasInterval ? CONFIG_VERSION : 1;
+  return JSON.stringify({ version, users, groups, services, permissions }, null, 2);
+};
 
 const readList = <T>(
   root: Json,
@@ -87,7 +102,7 @@ const readUser = (item: Json, where: string, errors: string[]): User => {
 };
 
 const readPermission = (item: Json, where: string, errors: string[]): Permission | null => {
-  const { subject } = item;
+  const { subject, startsAt, expiresAt } = item;
   if (!isObject(subject)) {
     errors.push(`${where}: поле subject должно быть объектом`);
     return null;
@@ -96,11 +111,23 @@ const readPermission = (item: Json, where: string, errors: string[]): Permission
     errors.push(`${where}: тип субъекта должен быть user или group`);
     return null;
   }
-  return {
+  const permission: Permission = {
     id: readText(item, "id", where, errors),
     subject: { type: subject.type, id: readText(subject, "id", `${where}.subject`, errors) },
     serviceId: readText(item, "serviceId", where, errors),
   };
+  if (startsAt === undefined && expiresAt === undefined) {
+    return permission;
+  }
+  if (!isUtcTime(startsAt) || !isUtcTime(expiresAt)) {
+    errors.push(`${where}: начало и окончание срока должны быть датами в формате ISO 8601 UTC`);
+    return null;
+  }
+  if (Date.parse(startsAt) >= Date.parse(expiresAt)) {
+    errors.push(`${where}: окончание срока должно быть позже начала`);
+    return null;
+  }
+  return { ...permission, startsAt, expiresAt };
 };
 
 const checkReferences = (config: Config, source: Json, errors: string[]): void => {

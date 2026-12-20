@@ -1,7 +1,7 @@
 import { MantineProvider } from "@mantine/core";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { exportConfig } from "../app/config-file";
 import { seedConfig } from "../app/seed";
 import { App } from "./App";
@@ -157,6 +157,47 @@ describe("фильтр сотрудников", () => {
 });
 
 describe("экран расчёта доступа", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it("показывает текущую локальную минуту по умолчанию", () => {
+    vi.setSystemTime(new Date(2026, 2, 1, 9, 15, 59, 999));
+    renderApp();
+
+    expect(screen.getByTestId("evaluation-time")).toHaveAttribute("type", "datetime-local");
+    expect(screen.getByTestId("evaluation-time")).toHaveValue("2026-03-01T09:15");
+  });
+
+  it("берёт текущее вхождение повторившейся минуты при открытии и первое при новом вводе", async () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    vi.setSystemTime(new Date("2026-10-25T01:30:45Z"));
+    renderApp();
+    await importConfig({
+      ...seedConfig,
+      permissions: [
+        {
+          ...seedConfig.permissions[2],
+          startsAt: "2026-10-25T01:00:00.000Z",
+          expiresAt: "2026-10-25T02:00:00.000Z",
+        },
+      ],
+    });
+    await pick("Борис Каримов", "Репозиторий");
+
+    const time = screen.getByTestId("evaluation-time");
+    expect(time).toHaveValue("2026-10-25T02:30");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+
+    fireEvent.change(time, { target: { value: "" } });
+    fireEvent.change(time, { target: { value: "2026-10-25T02:30" } });
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+
+    fireEvent.change(time, { target: { value: "2026-03-29T02:30" } });
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Укажите момент проверки");
+  });
+
   it("предлагает выбрать сотрудника и сервис до расчёта", () => {
     renderApp();
 

@@ -83,4 +83,61 @@ describe("calculateAccess", () => {
 
     expect(early).toEqual(late);
   });
+
+  it.each([
+    ["2026-03-01T08:59:00Z", false],
+    ["2026-03-01T09:00:00Z", true],
+    ["2026-03-01T17:59:00Z", true],
+    ["2026-03-01T18:00:00Z", false],
+    ["2026-03-01T18:01:00Z", false],
+  ])("учитывает прямое разрешение в момент %s", (time, granted) => {
+    const temporary = {
+      ...config.permissions[0],
+      startsAt: "2026-03-01T09:00:00.000Z",
+      expiresAt: "2026-03-01T18:00:00.000Z",
+    };
+
+    expect(
+      calculateAccess(
+        { ...config, permissions: [temporary] },
+        {
+          userId: "boris",
+          serviceId: "ledger",
+          at: new Date(time),
+        },
+      ),
+    ).toEqual({ granted, sources: granted ? [{ kind: "direct", permissionId: "p1" }] : [] });
+  });
+
+  it("убирает каждый временный источник отдельно и сохраняет постоянный", () => {
+    const interval = {
+      startsAt: "2026-03-01T09:00:00.000Z",
+      expiresAt: "2026-03-01T18:00:00.000Z",
+    };
+    const temporaryConfig: Config = {
+      ...config,
+      permissions: [
+        { ...config.permissions[2], ...interval },
+        config.permissions[3],
+        { ...config.permissions[3], id: "p5", ...interval },
+      ],
+    };
+    const inside = new Date("2026-03-01T17:59:00Z");
+    const end = new Date("2026-03-01T18:00:00Z");
+    const query = { userId: "anna", serviceId: "mail" };
+
+    expect(calculateAccess(temporaryConfig, { ...query, at: inside }).sources).toEqual([
+      { kind: "direct", permissionId: "p4" },
+      { kind: "direct", permissionId: "p5" },
+      { kind: "group", permissionId: "p3", groupId: "support" },
+    ]);
+    expect(calculateAccess(temporaryConfig, { ...query, at: end })).toEqual({
+      granted: true,
+      sources: [{ kind: "direct", permissionId: "p4" }],
+    });
+    expect(calculateAccess(temporaryConfig, { ...query, userId: "vera", at: inside })).toEqual({
+      granted: false,
+      sources: [],
+    });
+  });
 });

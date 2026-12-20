@@ -1,4 +1,4 @@
-import type { Config, Subject } from "../domain/model";
+import type { Config, PermissionInterval, Subject } from "../domain/model";
 
 const sameSubject = (left: Subject, right: Subject): boolean =>
   left.type === right.type && left.id === right.id;
@@ -12,10 +12,19 @@ const nextPermissionId = (config: Config): string => {
   return `p${number}`;
 };
 
-/** Выдаёт постоянное разрешение. Если такое уже есть, конфигурация не меняется. */
-export const addPermission = (config: Config, subject: Subject, serviceId: string): Config => {
+/** Выдаёт разрешение. При повторной выдаче конфигурация не меняется. */
+export const addPermission = (
+  config: Config,
+  subject: Subject,
+  serviceId: string,
+  interval?: PermissionInterval,
+): Config => {
   const exists = config.permissions.some(
-    (permission) => sameSubject(permission.subject, subject) && permission.serviceId === serviceId,
+    (permission) =>
+      sameSubject(permission.subject, subject) &&
+      permission.serviceId === serviceId &&
+      permission.startsAt === interval?.startsAt &&
+      permission.expiresAt === interval?.expiresAt,
   );
   if (exists) {
     return config;
@@ -24,7 +33,7 @@ export const addPermission = (config: Config, subject: Subject, serviceId: strin
     ...config,
     permissions: [
       ...config.permissions,
-      { id: nextPermissionId(config), subject: { ...subject }, serviceId },
+      { id: nextPermissionId(config), subject: { ...subject }, serviceId, ...interval },
     ],
   };
 };

@@ -1,10 +1,11 @@
-import { Button, Group, NativeSelect, Paper, Stack, Text, Title } from "@mantine/core";
+import { Button, Group, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
-import type { Config, GrantResult, Permission, Subject } from "../app";
+import { formatPermissionInterval, readPermissionInterval } from "../app";
+import type { Config, GrantResult, Permission, PermissionInterval, Subject } from "../app";
 
 type Props = {
   config: Config;
-  onGrant: (subject: Subject, serviceId: string) => GrantResult;
+  onGrant: (subject: Subject, serviceId: string, interval?: PermissionInterval) => GrantResult;
   onRevoke: (permissionId: string) => void;
 };
 
@@ -18,7 +19,9 @@ const subjectName = (subject: Subject, config: Config): string => {
 
 const describePermission = (permission: Permission, config: Config): string => {
   const service = config.services.find(({ id }) => id === permission.serviceId);
-  return `${subjectName(permission.subject, config)}: ${service?.name ?? permission.serviceId}`;
+  const name = `${subjectName(permission.subject, config)}: ${service?.name ?? permission.serviceId}`;
+  const interval = formatPermissionInterval(permission);
+  return interval ? `${name} (${interval})` : name;
 };
 
 const toSubject = (value: string): Subject | null => {
@@ -29,17 +32,24 @@ const toSubject = (value: string): Subject | null => {
 export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
   const [subjectValue, setSubjectValue] = useState("");
   const [serviceId, setServiceId] = useState("");
-  const [message, setMessage] = useState("");
+  const [startsAt, setStartsAt] = useState("");
+  const [expiresAt, setExpiresAt] = useState("");
+  const [message, setMessage] = useState<{ text: string; error?: boolean }>();
 
   const subject = toSubject(subjectValue);
+  const input = readPermissionInterval(startsAt, expiresAt);
+  const feedback = input.ok ? message : { text: input.error, error: true };
 
   const grant = () => {
-    if (!subject || !serviceId) {
+    if (!subject || !serviceId || !input.ok) {
       return;
     }
-    setMessage(
-      onGrant(subject, serviceId) === "exists" ? "Это разрешение уже выдано" : "Разрешение выдано",
-    );
+    setMessage({
+      text:
+        onGrant(subject, serviceId, input.interval) === "exists"
+          ? "Это разрешение уже выдано"
+          : "Разрешение выдано",
+    });
   };
 
   return (
@@ -65,36 +75,75 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
             </Button>
           </Group>
         ))}
-        <Group align="flex-end">
-          <NativeSelect
-            label="Кому выдать"
-            data-testid="permission-subject-select"
-            value={subjectValue}
-            onChange={(event) => setSubjectValue(event.currentTarget.value)}
-            data={[
-              { value: "", label: "Не выбрано" },
-              ...config.users.map((user) => ({ value: `user:${user.id}`, label: user.name })),
-              ...config.groups.map((group) => ({
-                value: `group:${group.id}`,
-                label: `Группа «${group.name}»`,
-              })),
-            ]}
-          />
-          <NativeSelect
-            label="К какому сервису"
-            data-testid="permission-service-select"
-            value={serviceId}
-            onChange={(event) => setServiceId(event.currentTarget.value)}
-            data={[
-              { value: "", label: "Не выбран" },
-              ...config.services.map((service) => ({ value: service.id, label: service.name })),
-            ]}
-          />
-          <Button data-testid="permission-add" disabled={!subject || !serviceId} onClick={grant}>
-            Выдать
-          </Button>
-        </Group>
-        {message && <Text data-testid="permission-message">{message}</Text>}
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            grant();
+          }}
+          onInvalid={() =>
+            setMessage({ text: "Заполните дату и время полностью или очистите поле", error: true })
+          }
+          onInput={() => setMessage(undefined)}
+        >
+          <Group align="flex-end">
+            <NativeSelect
+              label="Кому выдать"
+              data-testid="permission-subject-select"
+              value={subjectValue}
+              onChange={(event) => setSubjectValue(event.currentTarget.value)}
+              data={[
+                { value: "", label: "Не выбрано" },
+                ...config.users.map((user) => ({ value: `user:${user.id}`, label: user.name })),
+                ...config.groups.map((group) => ({
+                  value: `group:${group.id}`,
+                  label: `Группа «${group.name}»`,
+                })),
+              ]}
+            />
+            <NativeSelect
+              label="К какому сервису"
+              data-testid="permission-service-select"
+              value={serviceId}
+              onChange={(event) => setServiceId(event.currentTarget.value)}
+              data={[
+                { value: "", label: "Не выбран" },
+                ...config.services.map((service) => ({ value: service.id, label: service.name })),
+              ]}
+            />
+            <TextInput
+              label="Начало доступа"
+              type="datetime-local"
+              step={60}
+              data-testid="permission-starts-at"
+              value={startsAt}
+              onChange={(event) => setStartsAt(event.currentTarget.value)}
+            />
+            <TextInput
+              label="Окончание доступа"
+              type="datetime-local"
+              step={60}
+              data-testid="permission-expires-at"
+              value={expiresAt}
+              onChange={(event) => setExpiresAt(event.currentTarget.value)}
+            />
+            <Button
+              type="submit"
+              data-testid="permission-add"
+              disabled={!subject || !serviceId || !input.ok}
+            >
+              Выдать
+            </Button>
+          </Group>
+        </form>
+        {feedback && (
+          <Text
+            component="output"
+            data-testid="permission-message"
+            c={feedback.error ? "red" : undefined}
+          >
+            {feedback.text}
+          </Text>
+        )}
       </Stack>
     </Paper>
   );
