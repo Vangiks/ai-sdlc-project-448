@@ -1,6 +1,6 @@
 import { Container, List, NativeSelect, Paper, Stack, Text, Title } from "@mantine/core";
 import { useState } from "react";
-import { useSimulator } from "../app";
+import { usersForGroup, useSimulator } from "../app";
 import type { AccessSource, Config } from "../app";
 import { ConfigTransfer } from "./ConfigTransfer";
 import { PermissionsPanel } from "./PermissionsPanel";
@@ -16,8 +16,16 @@ const describeSource = (source: AccessSource, config: Config): string => {
 export const App = () => {
   const { config, checkAccess, grantPermission, revokePermission, exportJson, importJson } =
     useSimulator();
+  const [groupId, setGroupId] = useState("");
   const [userId, setUserId] = useState("");
   const [serviceId, setServiceId] = useState("");
+
+  const selectGroup = (nextGroupId: string): void => {
+    setGroupId(nextGroupId);
+    if (userId && !usersForGroup(config.users, nextGroupId).some((user) => user.id === userId)) {
+      setUserId("");
+    }
+  };
 
   const result = userId && serviceId ? checkAccess(userId, serviceId) : null;
 
@@ -26,13 +34,26 @@ export const App = () => {
       <Stack gap="md">
         <Title order={1}>Симулятор политик доступа</Title>
         <NativeSelect
+          label="Группа"
+          data-testid="group-filter"
+          value={groupId}
+          onChange={(event) => selectGroup(event.currentTarget.value)}
+          data={[
+            { value: "", label: "Все группы" },
+            ...config.groups.map((group) => ({ value: group.id, label: group.name })),
+          ]}
+        />
+        <NativeSelect
           label="Сотрудник"
           data-testid="user-select"
           value={userId}
           onChange={(event) => setUserId(event.currentTarget.value)}
           data={[
             { value: "", label: "Не выбран" },
-            ...config.users.map((user) => ({ value: user.id, label: user.name })),
+            ...usersForGroup(config.users, groupId).map((user) => ({
+              value: user.id,
+              label: user.name,
+            })),
           ]}
         />
         <NativeSelect

@@ -1,13 +1,16 @@
 import { useState } from "react";
 import { calculateAccess } from "../domain/access";
 import type { AccessResult } from "../domain/access";
-import type { Config, Subject } from "../domain/model";
+import type { Config, Subject, User } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
 import { addPermission, removePermission } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
 
 export type { AccessResult, AccessSource } from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
+
+export const usersForGroup = (users: readonly User[], groupId: string): readonly User[] =>
+  groupId === "" ? users : users.filter((user) => user.groupIds.includes(groupId));
 
 export type GrantResult = "granted" | "exists";
 export type ImportResult = { ok: true } | { ok: false; errors: string[] };
