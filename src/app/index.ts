@@ -3,7 +3,7 @@ import { calculateAccess } from "../domain/access";
 import type { AccessResult } from "../domain/access";
 import type { Config, PermissionInterval, Subject, User } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
-import { addPermission, removePermission } from "./permissions";
+import { addPermission, removePermission, sameGrant } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
 import { readEvaluationTime } from "./time";
 
@@ -29,7 +29,7 @@ export const usersForGroup = (users: readonly User[], groupId: string): readonly
   groupId === "" ? users : users.filter((user) => user.groupIds.includes(groupId));
 
 export type GrantResult = "granted" | "exists";
-export type ImportResult = { ok: true } | { ok: false; errors: string[] };
+export type ImportResult = { ok: true; preservedIds: string[] } | { ok: false; errors: string[] };
 export type RevokeResult = { ok: true } | { ok: false; error: string };
 
 export type Simulator = {
@@ -113,8 +113,22 @@ export const useSimulator = (): Simulator => {
       if (!result.ok) {
         return result;
       }
-      replace(result.config);
-      return { ok: true };
+      const preservedIds: string[] = [];
+      const local = new Map(currentConfig.current.permissions.map((item) => [item.id, item]));
+      const permissions = result.config.permissions.map((item) => {
+        const previous = local.get(item.id);
+        if (
+          !previous?.revokedAt ||
+          !sameGrant(previous, item) ||
+          (item.revokedAt && Date.parse(item.revokedAt) <= Date.parse(previous.revokedAt))
+        ) {
+          return item;
+        }
+        preservedIds.push(item.id);
+        return { ...item, revokedAt: previous.revokedAt };
+      });
+      replace({ ...result.config, permissions });
+      return { ok: true, preservedIds };
     },
   };
 };

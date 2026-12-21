@@ -8,16 +8,13 @@ type Props = {
 };
 
 export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
-  const [errors, setErrors] = useState<string[]>([]);
-  const [imported, setImported] = useState(false);
+  const [result, setResult] = useState<ImportResult>();
 
   const handleFile = async (file: File | undefined) => {
     if (!file) {
       return;
     }
-    const result = onImport(await file.text());
-    setImported(result.ok);
-    setErrors(result.ok ? [] : result.errors);
+    setResult(onImport(await file.text()));
   };
 
   return (
@@ -47,15 +44,21 @@ export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
             }}
           />
         </Group>
-        {imported && <Text data-testid="import-status">Конфигурация заменена</Text>}
-        {errors.length > 0 && (
+        {result?.ok && (
+          <Text component="output" data-testid="import-status" style={{ overflowWrap: "anywhere" }}>
+            Конфигурация заменена
+            {result.preservedIds.length > 0 &&
+              `. Сохранены местные отзывы (${result.preservedIds.length}) — ${result.preservedIds.join(", ")}`}
+          </Text>
+        )}
+        {result && !result.ok && (
           <Alert
             color="red"
             title="Файл не принят, конфигурация осталась прежней"
             data-testid="import-error"
           >
             <List>
-              {errors.map((error) => (
+              {result.errors.map((error) => (
                 <List.Item key={error}>{error}</List.Item>
               ))}
             </List>

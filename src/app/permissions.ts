@@ -1,7 +1,14 @@
-import type { Config, PermissionInterval, Subject } from "../domain/model";
+import type { Config, Permission, PermissionInterval, Subject } from "../domain/model";
 
 const sameSubject = (left: Subject, right: Subject): boolean =>
   left.type === right.type && left.id === right.id;
+
+export const sameGrant = (left: Permission, right: Permission): boolean =>
+  left.id === right.id &&
+  sameSubject(left.subject, right.subject) &&
+  left.serviceId === right.serviceId &&
+  left.startsAt === right.startsAt &&
+  left.expiresAt === right.expiresAt;
 
 const nextPermissionId = (config: Config): string => {
   const taken = new Set(config.permissions.map(({ id }) => id));

@@ -319,6 +319,156 @@ describe("редактирование разрешений", () => {
 describe("импорт конфигурации", () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  const download = () => {
+    const href = screen.getByTestId<HTMLAnchorElement>("export-link").href;
+    return decodeURIComponent(href.slice(href.indexOf(",") + 1));
+  };
+
+  const evaluate = (time: string) => {
+    fireEvent.change(screen.getByTestId("evaluation-time"), {
+      target: { value: `2026-03-06T${time}` },
+    });
+    return screen.getByTestId("access-result");
+  };
+
+  it("импорт файла до отзыва не возвращает доступ по отозванному разрешению", async () => {
+    const view = renderApp();
+    const events = await pickRecipientAndService("Анна Белова", "Репозиторий");
+    enterInterval("2026-03-06T09:00", "2026-03-06T17:00");
+    await events.click(screen.getByTestId("permission-add"));
+    await pickAccess("Анна Белова", "Репозиторий");
+    expect(evaluate("13:00")).toHaveTextContent("Доступ есть");
+    const file = download();
+    fireEvent.change(screen.getByTestId("permission-revoked-at"), {
+      target: { value: "2026-03-06T12:00" },
+    });
+    await events.click(screen.getByTestId("permission-revoke-p6"));
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+
+    const revoked = JSON.parse(download());
+    expect(revoked.version).toBe(3);
+    await upload(file);
+    expect(screen.getByTestId("import-status").textContent).toBe(
+      "Конфигурация заменена. Сохранены местные отзывы (1) — p6",
+    );
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+    expect(evaluate("11:59")).toHaveTextContent("Доступ есть");
+    expect(evaluate("12:00")).toHaveTextContent("Доступа нет");
+    expect(JSON.parse(download())).toEqual(revoked);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(download());
+    view.unmount();
+    renderApp();
+    await pickAccess("Анна Белова", "Репозиторий");
+    expect(evaluate("13:00")).toHaveTextContent("Доступа нет");
+
+    await upload(exportConfig(seedConfig));
+    await upload(file);
+    expect((await screen.findByTestId("import-status")).textContent).toBe("Конфигурация заменена");
+    expect(evaluate("13:00")).toHaveTextContent("Доступ есть");
+    expect(JSON.parse(download()).version).toBe(2);
+  });
+
+  const utc = (hour: string) => `2026-03-06T${hour}:00:00.000Z`;
+  const grant = {
+    id: "p6",
+    subject: { type: "user" as const, id: "anna" },
+    serviceId: "repository",
+    startsAt: utc("09"),
+    expiresAt: utc("17"),
+  };
+  const revoked = { ...grant, revokedAt: utc("12") };
+
+  it.each([
+    { ...grant, id: "p9" },
+    { ...grant, subject: { type: "group" as const, id: "anna" } },
+    { ...grant, subject: { type: "user" as const, id: "vera" } },
+    { ...grant, serviceId: "ledger" },
+    { ...grant, startsAt: utc("08") },
+    { ...grant, expiresAt: utc("18") },
+    { id: grant.id, subject: grant.subject, serviceId: grant.serviceId },
+  ])("не переносит отзыв на другую выдачу %j", async (permission) => {
+    renderApp();
+    await upload(exportConfig({ ...seedConfig, permissions: [revoked] }));
+    const file = exportConfig({
+      ...seedConfig,
+      groups: [...seedConfig.groups, { id: "anna", name: "Студия" }],
+      permissions: [permission],
+    });
+    await upload(file);
+    expect(JSON.parse(download())).toEqual(JSON.parse(file));
+  });
+
+  it.each([
+    ["12", "14", "12"],
+    ["12", "11", "11"],
+    ["12", "12", "12"],
+    ["08", "18", "08"],
+  ])("выбирает ранний отзыв из %s и %s", async (local, file, expected) => {
+    renderApp();
+    const config = (hour: string) =>
+      exportConfig({ ...seedConfig, permissions: [{ ...grant, revokedAt: utc(hour) }] });
+    await upload(config(local));
+    await upload(config(file));
+    expect(JSON.parse(download())).toEqual(JSON.parse(config(expected)));
+    expect(screen.getByTestId("import-status").textContent).toBe(
+      expected === file
+        ? "Конфигурация заменена"
+        : "Конфигурация заменена. Сохранены местные отзывы (1) — p6",
+    );
+  });
+
+  it("теряет местный отзыв после импорта без этой записи", async () => {
+    renderApp();
+    await upload(exportConfig({ ...seedConfig, permissions: [revoked] }));
+    await upload(exportConfig(seedConfig));
+    expect(JSON.parse(download()).permissions).toEqual(seedConfig.permissions);
+    await upload(exportConfig({ ...seedConfig, permissions: [grant] }));
+    expect(JSON.parse(download()).permissions).toEqual([grant]);
+  });
+
+  it("сохраняет независимый источник при двух местных отзывах", async () => {
+    vi.stubEnv("TZ", "UTC");
+    renderApp();
+    const group = { ...grant, id: "p7", subject: { type: "group" as const, id: "accounting" } };
+    const independent = { id: "p8", subject: group.subject, serviceId: grant.serviceId };
+    await upload(
+      exportConfig({ ...seedConfig, permissions: [{ ...group, revokedAt: utc("11") }, revoked] }),
+    );
+    const file = { ...seedConfig, permissions: [grant, group, independent] };
+    await upload(exportConfig(file));
+    expect(screen.getByTestId("import-status").textContent).toBe(
+      "Конфигурация заменена. Сохранены местные отзывы (2) — p6, p7",
+    );
+    expect(JSON.parse(download()).permissions).toEqual([
+      revoked,
+      { ...group, revokedAt: utc("11") },
+      independent,
+    ]);
+    await pickAccess("Анна Белова", "Репозиторий");
+    expect(evaluate("13:00")).toHaveTextContent("Доступ есть");
+    expect(within(screen.getByTestId("access-sources")).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Бухгалтерия");
+  });
+
+  it("отклоняет весь файл с ошибкой и сохраняет местный отзыв", async () => {
+    renderApp();
+    await upload(exportConfig({ ...seedConfig, permissions: [revoked] }));
+    const before = download();
+    const saved = localStorage.getItem(STORAGE_KEY);
+    expect(saved).toBe(before);
+    await upload(
+      exportConfig({
+        ...seedConfig,
+        permissions: [grant, { ...seedConfig.permissions[0], serviceId: "missing" }],
+      }),
+    );
+    expect(await screen.findByTestId("import-error")).toHaveTextContent("missing");
+    expect(screen.queryByTestId("import-status")).not.toBeInTheDocument();
+    expect(download()).toBe(before);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(saved);
+  });
+
   const imported = {
     ...seedConfig,
     permissions: [seedConfig.permissions[4]],
