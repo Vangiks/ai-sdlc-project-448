@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { calculateAccess } from "../domain/access";
 import type { AccessResult } from "../domain/access";
 import type { Config, PermissionInterval, Subject, User } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
-import { addPermission, removePermission, sameGrant } from "./permissions";
+import { planImport } from "./import-preview";
+import { addPermission, removePermission } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
 import { readEvaluationTime } from "./time";
 
@@ -29,8 +30,25 @@ export const usersForGroup = (users: readonly User[], groupId: string): readonly
   groupId === "" ? users : users.filter((user) => user.groupIds.includes(groupId));
 
 export type GrantResult = "granted" | "exists";
-export type ImportResult = { ok: true; preservedIds: string[] } | { ok: false; errors: string[] };
+export type ImportResult = { preservedIds: string[] };
+export type ImportPreviewRow = {
+  id: string;
+  kind: "added" | "removed" | "changed" | "kept";
+  description: string;
+};
+export type ImportReferenceChanges = {
+  kind: "users" | "groups" | "services";
+  added: number;
+  removed: number;
+  changed: number;
+};
+export type ImportPreview = {
+  rows: ImportPreviewRow[];
+  references: ImportReferenceChanges[];
+  updated: boolean;
+};
 export type RevokeResult = { ok: true } | { ok: false; error: string };
+type PendingImport = { file: Config; base: Config };
 
 export type Simulator = {
   config: Config;
@@ -48,21 +66,34 @@ export type Simulator = {
   ) => RevokeResult;
   /** Текст файла экспорта для текущей конфигурации. */
   exportJson: () => string;
-  /** Проверяет файл целиком. При ошибке конфигурация не меняется, при успехе заменяется и сохраняется. */
-  importJson: (text: string) => ImportResult;
+  importPreview: ImportPreview | undefined;
+  prepareImport: (text: string) => string[] | undefined;
+  cancelImport: () => void;
+  confirmImport: () => ImportResult | undefined;
 };
 
 // Слой приложения единственный отдаёт компонентам конфигурацию и результат расчёта и единственный
 // обращается к хранилищу браузера. Момент расчёта берётся здесь, модуль расчёта часы не читает.
 export const useSimulator = (): Simulator => {
   const [config, setConfig] = useState<Config>(() => loadConfig(window.localStorage));
-  // Операции читают последнее сохранённое состояние даже до следующего рендера.
+  const [pendingImport, setPendingImport] = useState<PendingImport>();
+  // Операции учитывают изменения состояния даже до следующего рендера.
   const currentConfig = useRef(config);
+  const currentPendingImport = useRef(pendingImport);
+  const importPlan = useMemo(
+    () => pendingImport && planImport(config, pendingImport.file),
+    [config, pendingImport],
+  );
 
   const replace = (next: Config): void => {
     currentConfig.current = next;
     setConfig(next);
     saveConfig(window.localStorage, next);
+  };
+
+  const updatePendingImport = (next?: PendingImport) => {
+    currentPendingImport.current = next;
+    setPendingImport(next);
   };
 
   return {
@@ -108,27 +139,26 @@ export const useSimulator = (): Simulator => {
       return { ok: true };
     },
     exportJson: () => exportConfig(config),
-    importJson: (text) => {
+    importPreview: importPlan && { ...importPlan.preview, updated: config !== pendingImport?.base },
+    prepareImport: (text) => {
       const result = parseConfigFile(text);
-      if (!result.ok) {
-        return result;
+      updatePendingImport(
+        result.ok ? { file: result.config, base: currentConfig.current } : undefined,
+      );
+      return result.ok ? undefined : result.errors;
+    },
+    cancelImport: () => updatePendingImport(),
+    confirmImport: () => {
+      if (
+        !importPlan ||
+        currentConfig.current !== config ||
+        currentPendingImport.current !== pendingImport
+      ) {
+        return;
       }
-      const preservedIds: string[] = [];
-      const local = new Map(currentConfig.current.permissions.map((item) => [item.id, item]));
-      const permissions = result.config.permissions.map((item) => {
-        const previous = local.get(item.id);
-        if (
-          !previous?.revokedAt ||
-          !sameGrant(previous, item) ||
-          (item.revokedAt && Date.parse(item.revokedAt) <= Date.parse(previous.revokedAt))
-        ) {
-          return item;
-        }
-        preservedIds.push(item.id);
-        return { ...item, revokedAt: previous.revokedAt };
-      });
-      replace({ ...result.config, permissions });
-      return { ok: true, preservedIds };
+      updatePendingImport();
+      replace(importPlan.config);
+      return { preservedIds: importPlan.preservedIds };
     },
   };
 };

@@ -21,7 +21,9 @@ const pick = async (user: string, service: string) => {
 
 const importConfig = async (config: typeof seedConfig) => {
   const file = new File([exportConfig(config)], "config.json", { type: "application/json" });
-  await userEvent.setup().upload(screen.getByTestId("import-input"), file);
+  const events = userEvent.setup();
+  await events.upload(screen.getByTestId("import-input"), file);
+  await events.click(await screen.findByTestId("import-confirm"));
   await screen.findByTestId("import-status");
 };
 
